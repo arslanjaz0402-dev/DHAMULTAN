@@ -1021,7 +1021,7 @@ async function boot(){
   REMOTE_AT=(remote&&remote.savedAt)||0;LASTSAVE=REMOTE_AT;
   if(remote){applyData(remote.data);SAVED=snap()}
   // A newer local draft (left unsaved by a network failure) is restored but stays "unsaved" until the server confirms it.
-  if(rec&&rec.data&&(rec.savedAt||0)>REMOTE_AT&&JSON.stringify(rec.data)!==JSON.stringify(remote?remote.data:null)){applyData(rec.data);if(!remote)SAVED=snap()}
+  if(ss&&ss.ok&&rec&&rec.data&&(rec.savedAt||0)>REMOTE_AT&&JSON.stringify(rec.data)!==JSON.stringify(remote?remote.data:null)){applyData(rec.data);if(!remote)SAVED=snap()}
   if(ss&&ss.ok){S.admin=true;S.user=ss.j.user||'';S.role=ss.j.role||'owner';if(!REMOTE_AT&&!remote)setTimeout(()=>autoSync(true),300)}
   if(remote||rec||S.admin){if(!S.admin)syncFromURL();else adminHashSync();render()}
 }

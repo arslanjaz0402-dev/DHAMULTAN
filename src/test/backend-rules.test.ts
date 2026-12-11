@@ -121,3 +121,24 @@ describe("tool page structured data", () => {
     expect(out).toContain("BreadcrumbList");
   });
 });
+
+describe("withFaqSeed", () => {
+  it("fills the built-in FAQs only for a site that never saved FAQs", async () => {
+    const { withFaqSeed } = await import("../lib/backend/site-data.server");
+    const fresh = withFaqSeed({ title: "x" });
+    expect(fresh.faqCats.length).toBeGreaterThan(0);
+    expect(fresh.faqs.length).toBeGreaterThan(0);
+  });
+  it("leaves FAQs saved from the admin exactly as saved (deleted categories stay deleted)", async () => {
+    const { withFaqSeed } = await import("../lib/backend/site-data.server");
+    const saved = {
+      faqCats: [{ id: "fc1", name: "GENERAL", pub: true }],
+      faqs: [{ cat: "fc1", q: "Q?", a: "<p>A</p>", pub: true }],
+    };
+    const out = withFaqSeed(saved);
+    expect(out).toBe(saved);
+    const empty = withFaqSeed({ faqCats: [], faqs: [] });
+    expect(empty.faqCats).toEqual([]);
+    expect(empty.faqs).toEqual([]);
+  });
+});

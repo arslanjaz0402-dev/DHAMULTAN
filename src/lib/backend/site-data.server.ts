@@ -39,6 +39,11 @@ type Json = any;
 // with the site and this no longer adds anything.
 export function withFaqSeed(d: Json): Json {
   if (!isObj(d)) return d;
+  // Once the admin has published, the site JSON always carries both `faqCats` and `faqs` (the admin saves every
+  // key). From then on the saved FAQs are final: a category or question the editor deleted must stay deleted on
+  // the public site. Seeding on every read used to bring deleted standard categories (RUMANZA, Land, Transfer
+  // and Record) and their questions back, so the website no longer matched the admin panel.
+  if (Array.isArray(d.faqCats) && Array.isArray(d.faqs)) return d;
   const cats: Json[] = Array.isArray(d.faqCats) ? d.faqCats.filter((c: Json) => c && typeof c === "object").map((c: Json) => ({ ...c })) : [];
   const faqs: Json[] = Array.isArray(d.faqs) ? d.faqs : [];
   const add: Json[] = [];
@@ -68,15 +73,25 @@ export async function readSite(): Promise<{ data: Json; savedAt: number } | null
 // Short-lived in-memory copy of the site for public page views, so most visits skip the large database read
 // (the main cost of a slow first response). Admin reads/writes always use readSite() and see fresh data; a save
 // clears this copy in the same Worker instance, other instances catch up within SITE_CACHE_MS.
-const SITE_CACHE_MS = 15_000;
+const SITE_CACHE_MS = 2_000;
 let siteCache: { at: number; value: { data: Json; savedAt: number } | null } | null = null;
 
 export function invalidateSiteCache(): void {
   siteCache = null;
 }
 
+// Within SITE_CACHE_MS the cached copy is used as is. After that a tiny query (just the save time) checks whether
+// ANY Worker instance saved a newer version; the large site JSON is only read again when it did. This way a
+// publish shows on the website within seconds on every instance, instead of each instance keeping its own old copy.
 export async function readSiteCached(): Promise<{ data: Json; savedAt: number } | null> {
   if (siteCache && Date.now() - siteCache.at < SITE_CACHE_MS) return siteCache.value;
+  if (siteCache?.value) {
+    const { data: row } = await db().from("site_state").select("saved_at").eq("id", 1).maybeSingle();
+    if (row && Number(row.saved_at) === siteCache.value.savedAt) {
+      siteCache.at = Date.now();
+      return siteCache.value;
+    }
+  }
   const value = await readSite();
   siteCache = { at: Date.now(), value };
   return value;
