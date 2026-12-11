@@ -118,8 +118,19 @@ const HOME_TITLE_DEFAULT = "Unofficial DHA Multan Transfer Fee Calculator & Tool
 const HOME_H1_DEFAULT = "Unofficial DHA Multan Transfer Fee Calculator and Document Tools";
 const PHONE_DEFAULT = "061-4554790";
 const WHATSAPP_DEFAULT = "0346-8811342";
+/** One address, written the same way on every page, in the contact table and in the structured data. */
+const SITE_ADDRESS = "Site Office, Sector H, DHA Multan, Multan, Punjab, Pakistan";
+const sameAddress = (v: string): string => v.replace(/Site Office,?\s*Sector[\s-]*H,?\s*DHA Multan(?:,\s*Multan,\s*Punjab,\s*Pakistan)?/gi, SITE_ADDRESS);
 const HOME_DESC =
   "DHA Multan development charges, relief scheme 2026 updates and plot prices. Free calculators, property news and guides for plot owners in Multan.";
+
+/** A page's text without its repeated heading and date line, for the search-result description. */
+function pageSummary(pg: Json): string {
+  let t = sameAddress(plain(pg.body).replace(/&amp;/g, "&"));
+  const title = String(pg.title || "");
+  if (title && t.toLowerCase().startsWith(title.toLowerCase() + " last updated")) t = t.slice(title.length).trim();
+  return t.replace(/^(?:last updated|published)\s*:?\s*[A-Za-z]+ \d{1,2},? \d{4}\s*/i, "");
+}
 
 type Meta = { title: string; desc: string; type?: string | undefined; img?: string | undefined; robots?: string | undefined };
 
@@ -193,7 +204,7 @@ function pageMetaBase(d: Json, path: string, origin: string): Meta {
     if (t) return { ...def, title: tpl(t.title), desc: String(t.dis || def.desc), ...(segs[2] === "admin" ? { robots: "noindex,nofollow" } : {}) };
   }
   const pg = (d.pages || []).find((x: Json) => x.slug === a && x.pub);
-  if (pg) return { ...def, title: tpl(pg.title), desc: plain(pg.body).slice(0, 155) || def.desc };
+  if (pg) return { ...def, title: tpl(pg.title), desc: pageSummary(pg).slice(0, 155) || def.desc };
   return def;
 }
 
@@ -342,7 +353,7 @@ function siteJsonLd(d: Json, origin: string): string[] {
   const orgId = origin + "/#organization";
   // Real contact details entered in the admin (Website SEO > Business & contact details).
   const b = (d.biz || {}) as Json;
-  const addr = String(b.addr || "").trim();
+  const addr = sameAddress(String(b.addr || "").trim());
   const tel = String(b.phone || PHONE_DEFAULT).replace(/[^\d+]/g, "");
   const waTel = String((d.wa && d.wa.num) || WHATSAPP_DEFAULT).replace(/[^\d+]/g, "");
   const email = String(b.email || "").trim();
@@ -380,6 +391,35 @@ function siteJsonLd(d: Json, origin: string): string[] {
   ];
 }
 
+const textPage = (d: Json, slug: unknown): Json => (d.pages || []).find((x: Json) => x && x.pub && x.slug === slug && (x.kind || "text") === "text");
+
+/** Organisation, office address and legal pages, for the About, Contact and legal pages. */
+function entityJsonLd(d: Json, path: string, origin: string, url: string): string {
+  const slug = normPath(path).slice(1);
+  const pg = textPage(d, slug);
+  if (!pg) return "";
+  const has = (s: string) => !!textPage(d, s);
+  return ldScript({
+    "@context": "https://schema.org",
+    "@type": slug === "about" ? "AboutPage" : slug === "contact" ? "ContactPage" : "WebPage",
+    "@id": url + "#page",
+    url,
+    name: String(pg.title || slug),
+    dateModified: "2026-12-11",
+    inLanguage: "en-PK",
+    isPartOf: { "@id": origin + "/#website" },
+    publisher: {
+      "@type": "Organization",
+      "@id": origin + "/#organization",
+      name: "DHA Multan Online",
+      url: origin + "/",
+      address: { "@type": "PostalAddress", streetAddress: "Site Office, Sector H, DHA Multan", addressLocality: "Multan", addressRegion: "Punjab", addressCountry: "PK" },
+      ...(has("terms-and-conditions") ? { publishingPrinciples: origin + "/terms-and-conditions" } : {}),
+      disambiguatingDescription: "Independent information platform. Not the official website of Defence Housing Authority Multan.",
+    },
+  });
+}
+
 /** Breadcrumb trail (Home > Projects > Category > Project, etc.) so search results can show the page's place in the site. */
 function breadcrumbJsonLd(d: Json, path: string, origin: string): string {
   const segs = normPath(path).split("/").filter(Boolean).map(safeDecode);
@@ -406,6 +446,8 @@ function breadcrumbJsonLd(d: Json, path: string, origin: string): string {
     const q = (d.faqs || []).find((x: Json) => x && x.hide === true && x.pub !== false && x.slug === b);
     if (!q) return "";
     trail.push(["FAQs", "/faqs"], [String(q.q), "/faqs/" + b]);
+  } else if (segs.length === 1 && textPage(d, a)) {
+    trail.push([String(textPage(d, a).title), "/" + a]);
   } else return "";
   return ldScript({
     "@context": "https://schema.org",
@@ -529,7 +571,7 @@ function seoHead(d: Json, path: string, origin: string, known = true): string {
       const src = first && typeof first.img === "string" ? absImg(first.img, origin) : "";
       if (src) out.push(`<link rel="preload" as="image" href="${esc(src)}" fetchpriority="high">`);
     }
-    out.push(breadcrumbJsonLd(d, fp, origin), articleJsonLd(d, fp, origin), webPageJsonLd(d, m, url, origin));
+    out.push(entityJsonLd(d, fp, origin, url), breadcrumbJsonLd(d, fp, origin), articleJsonLd(d, fp, origin), webPageJsonLd(d, m, url, origin));
     if (/^\/tools\/[^/]+$/.test(fp)) {
       const t = (d.boxes || []).find((x: Json) => slugify(String(x.title || "")) === safeDecode(fp.slice(7)));
       const info = t ? toolInfo(d, t) : null;
@@ -623,7 +665,10 @@ function staticContent(d: Json, path: string, origin: string): string {
         (info.faqs.length ? `<h2>Frequently asked questions</h2>${info.faqs.map((f) => `<h3>${esc(f.q)}</h3><p>${esc(f.a)}</p>`).join("")}` : "") +
         `<p>Last updated: ${esc(info.updated)}</p>`
       : "";
-    return wrap(String(t.title), extra + lines(t.dis || "This tool gives estimates only. Confirm figures with the seller, your bank or a qualified property lawyer."));
+    const note = /transfer/i.test(String(t.title))
+      ? `<p>Estimates only. Subject to our ${link("/terms-and-conditions", "Terms & Conditions")} and ${link("/disclaimer", "Disclaimer")}.</p>`
+      : "";
+    return wrap(String(t.title), extra + lines(t.dis || "This tool gives estimates only. Confirm figures with the seller, your bank or a qualified property lawyer.") + note);
   }
   if (a === "projects") {
     const pubs = publishedProjects(d);
@@ -669,7 +714,16 @@ function staticContent(d: Json, path: string, origin: string): string {
   const pg = (d.pages || []).find((x: Json) => x && x.slug === a && x.pub);
   if (pg) {
     if (pg.kind === "link" || pg.kind === "zip") return wrap(String(pg.title || pg.slug), `<p>${esc(site)} - ${esc(String(pg.title || pg.slug))}.</p>`);
-    return wrap(String(pg.title || pg.slug), lines(pg.body));
+    const rows = [
+      ["Organisation", "DHA Multan Online"],
+      ["Address", SITE_ADDRESS],
+      ["Website", "https://dhamultan.online/"],
+      ["Jurisdiction", "Multan, Punjab, Pakistan"],
+    ];
+    return wrap(
+      String(pg.title || pg.slug),
+      sameAddress(lines(pg.body)) + `<table>${rows.map(([k, v]) => `<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join("")}</table>`,
+    );
   }
   return "";
 }
